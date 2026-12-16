@@ -160,7 +160,7 @@ def get_latest_published_post_url():
 
 
 def call_ai_provider(api_key, prompt):
-    """Key ke prefix ke hisaab se Groq, Vertex AI (AQ.) ya Gemini AI Studio ko call karta hai"""
+    """Google AI Studio (AQ. aur AIza) aur Groq (gsk_) ko sahi endpoint par call karta hai"""
     if api_key.lower().startswith("gsk_"):
         clean_key = "gsk_" + api_key[4:]
         url = "https://api.groq.com/openai/v1/chat/completions"
@@ -168,40 +168,29 @@ def call_ai_provider(api_key, prompt):
             "Authorization": f"Bearer {clean_key}",
             "Content-Type": "application/json"
         }
-        last_groq_err = ""
-        for model_name in ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]:
-            payload = {
-                "model": model_name,
-                "messages": [{"role": "user", "content": prompt}],
-                "response_format": {"type": "json_object"}
-            }
-            resp = requests.post(url, headers=headers, json=payload, timeout=45)
-            if resp.ok:
-                return json.loads(resp.json()["choices"][0]["message"]["content"])
-            last_groq_err = f"Groq ({model_name}) HTTP {resp.status_code}: {resp.text[:250]}"
-        raise RuntimeError(last_groq_err)
-
-    elif api_key.startswith("AQ."):
-        url = f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key={api_key}"
         payload = {
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json"}
+            "model": "llama-3.3-70b-versatile",
+            "messages": [{"role": "user", "content": prompt}],
+            "response_format": {"type": "json_object"}
         }
-        resp = requests.post(url, json=payload, timeout=45)
+        resp = requests.post(url, headers=headers, json=payload, timeout=45)
         if not resp.ok:
-            raise RuntimeError(f"Vertex HTTP {resp.status_code}: {resp.text[:250]}")
-        return json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
+            raise RuntimeError(f"Groq HTTP {resp.status_code}: {resp.text[:250]}")
+        return json.loads(resp.json()["choices"][0]["message"]["content"])
 
     else:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json"}
-        }
-        resp = requests.post(url, json=payload, timeout=45)
-        if not resp.ok:
-            raise RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:250]}")
-        return json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
+        last_err = ""
+        for model_name in ["gemini-2.5-flash", "gemini-2.0-flash"]:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"responseMimeType": "application/json"}
+            }
+            resp = requests.post(url, json=payload, timeout=45)
+            if resp.ok:
+                return json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
+            last_err = f"Gemini ({model_name}) HTTP {resp.status_code}: {resp.text[:250]}"
+        raise RuntimeError(last_err)
 
 
 def generate_content(deal_text, direct_tg_post_url, banner_image_url):
@@ -300,7 +289,6 @@ async def cleanup_old_trash(client, days=30):
     except Exception as e:
         print(f"Auto-Cleanup warning: {e}")
 
-    # Local temporary images/cache files saaf karein
     for ext in ("*.jpg", "*.jpeg", "*.png", "*.tmp"):
         for f in glob.glob(ext):
             try:
@@ -314,7 +302,6 @@ async def main():
     client = TelegramClient(StringSession(SESSION_STR), API_ID, API_HASH)
     await client.start()
 
-    # Har run par 30 din se purana kachra auto-delete karein
     await cleanup_old_trash(client, days=30)
 
     best_msg = None
