@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import time
 import asyncio
 import requests
 from io import BytesIO
@@ -11,13 +12,14 @@ import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
-# --- Environment Secrets (Cleaned with .strip()) ---
+# --- Environment Secrets ---
 API_ID = int(os.environ["TELEGRAM_API_ID"].strip())
 API_HASH = os.environ["TELEGRAM_API_HASH"].strip()
 SESSION_STR = os.environ["TELEGRAM_SESSION"].strip().replace(" ", "").replace("\n", "")
 CHANNEL_USERNAME = "publiclinkmk"
 
-GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
+PRIMARY_AI_KEY = os.environ.get("PRIMARY_AI_KEY", "").strip()
+BACKUP_AI_KEY = os.environ.get("BACKUP_AI_KEY", "").strip()
 IMGBB_API_KEY = os.environ["IMGBB_API_KEY"].strip()
 
 SENDER_GMAIL = "manishkraja865@gmail.com"
@@ -142,6 +144,50 @@ def get_already_posted_ids():
         return set()
 
 
+def get_latest_published_post_url():
+    """नया ब्लॉग पब्लिश होने के बाद RSS से उसका सीधा लाइव URL निकालता है"""
+    try:
+        r = requests.get(f"{BLOG_URL}/feeds/posts/default?alt=json&max-results=1", timeout=15)
+        data = r.json()
+        entries = data.get("feed", {}).get("entry", [])
+        if entries:
+            for link in entries[0].get("link", []):
+                if link.get("rel") == "alternate":
+                    return link.get("href", BLOG_URL)
+    except Exception:
+        pass
+    return BLOG_URL
+
+
+def call_ai_provider(api_key, prompt):
+    """Key के आधार पर Groq या Gemini API को कॉल करता है"""
+    if api_key.lower().startswith("gsk_"):
+        # छोटा 'g' सुनिश्चित करें ताकि कॉपी-पेस्ट की गलती न हो
+        clean_key = "gsk_" + api_key[4:]
+        url = "https://api.groq.com/openai/v1/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {clean_key}",
+            "Content-Type": "application/json"
+        }
+        payload = {
+            "model": "llama-3.3-70b-versatile",
+            "messages": [{"role": "user", "content": prompt}],
+            "response_format": {"type": "json_object"}
+        }
+        resp = requests.post(url, headers=headers, json=payload, timeout=45)
+        resp.raise_for_status()
+        return json.loads(resp.json()["choices"][0]["message"]["content"])
+    else:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json"}
+        }
+        resp = requests.post(url, json=payload, timeout=45)
+        resp.raise_for_status()
+        return json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
+
+
 def generate_content(deal_text, direct_tg_post_url, banner_image_url):
     prompt = f"""
 You are an honest Indian shopping deal writer. Read the Telegram deal below:
@@ -175,15 +221,25 @@ STRICT RULES:
        <div style="font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:12px;margin-top:18px;"><strong>Terms & Affiliate Disclaimer:</strong> Prices, discounts, and stock availability on e-commerce platforms are subject to change without notice. Some links on this page may be affiliate links, meaning we may earn a small commission at zero extra cost to you.</div>
 """
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json"}
-    }
-    resp = requests.post(url, json=payload, timeout=45)
-    resp.raise_for_status()
-    raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-    data = json.loads(raw_text)
+    keys = [k for k in [PRIMARY_AI_KEY, BACKUP_AI_KEY] if k]
+    if not keys:
+        raise ValueError("Koi bhi AI API Key (PRIMARY_AI_KEY ya BACKUP_AI_KEY) set nahi hai!")
+
+    data = None
+    last_error = None
+    for idx, key in enumerate(keys, start=1):
+        try:
+            print(f"AI Key #{idx} se content generate kiya ja raha hai...")
+            data = call_ai_provider(key, prompt)
+            print(f"AI Key #{idx} safal rahi!")
+            break
+        except Exception as e:
+            print(f"AI Key #{idx} fail hui ya limit khatam hui ({e}). Backup API Key par switch kar rahe hain...")
+            last_error = e
+
+    if not data:
+        raise RuntimeError(f"Sabhi AI keys fail ho gayin. Aakhiri error: {last_error}")
+
     body = data["html_body"]
 
     if "93ab57165ce3755c3bbcffe3628b24c6" not in body:
@@ -237,7 +293,6 @@ async def main():
 
     direct_post_link = f"https://t.me/{CHANNEL_USERNAME}/{best_msg.id}"
     photo_bytes = await best_msg.download_media(bytes)
-    await client.disconnect()
 
     placeholder_url = "https://i.ibb.co/placeholder.jpg"
     content = generate_content(best_msg.text, direct_post_link, placeholder_url)
@@ -250,8 +305,27 @@ async def main():
     final_img_url = upload_to_imgbb(banner_io)
     final_html = content["html_body"].replace(placeholder_url, final_img_url)
 
+    # ब्लॉग पर पब्लिश करें
     publish_to_blogger(content["blog_title"], final_html)
-    print(f"सफलतापूर्वक पब्लिश हुआ: {content['blog_title']} -> {direct_post_link}")
+    print(f"सफलतापूर्वक पब्लिश हुआ: {content['blog_title']}")
+
+    # Blogger पर पोस्ट लाइव होने के लिए 6 सेकंड रुकें ताकि उसका असली पोस्ट लिंक मिल सके
+    await asyncio.sleep(6)
+    published_blog_link = get_latest_published_post_url()
+
+    # Telegram Saved Messages ("me") में हिंदी में नोटिफिकेशन भेजें (चैनल पर नहीं)
+    hindi_notification = (
+        f"📝 **Blog Post**\n\n"
+        f"✅ आपकी वेबसाइट पर एक नई डील पोस्ट सफलतापूर्वक पब्लिश हो गई है!\n\n"
+        f"📌 **पोस्ट का शीर्षक:** {content['blog_title']}\n"
+        f"🔥 **डिस्काउंट:** {best_discount}% तक की छूट\n\n"
+        f"🌐 **ब्लॉग पोस्ट का लिंक:**\n{published_blog_link}\n\n"
+        f"🛒 **प्रोडक्ट लिंक (Telegram पोस्ट):**\n{direct_post_link}"
+    )
+
+    await client.send_message("me", hindi_notification, link_preview=False)
+    print("Telegram Saved Messages में हिंदी नोटिफिकेशन भेज दिया गया है।")
+    await client.disconnect()
 
 
 if __name__ == "__main__":
