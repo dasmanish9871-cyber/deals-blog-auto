@@ -191,7 +191,7 @@ STRICT RULES:
        <div style="font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:12px;margin-top:18px;"><strong>Terms & Affiliate Disclaimer:</strong> Prices, discounts, and stock availability on e-commerce platforms are subject to change without notice. Some links on this page may be affiliate links, meaning we may earn a small commission at zero extra cost to you.</div>
 """
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={AI_API_KEY}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={AI_API_KEY}"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json"}
