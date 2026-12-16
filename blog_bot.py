@@ -154,30 +154,38 @@ def extract_json_safely(raw_text):
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
         cleaned = re.sub(r"\s*```$", "", cleaned)
-    return json.loads(cleaned)
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end != -1:
+        cleaned = cleaned[start:end + 1]
+    return json.loads(cleaned, strict=False)
 
 
-def call_gemini_primary(api_key, prompt):
-    base_url = "https://generativelanguage.googleapis.com/v1beta/models/"
-    url = base_url + "gemini-3.5-flash-lite:generateContent?key=" + api_key
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "maxOutputTokens": 8192,
-            "temperature": 0.7
-        }
-    }
-    resp = requests.post(url, json=payload, timeout=90)
-    if not resp.ok:
-        raise RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:250]}")
-    raw = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-    return extract_json_safely(raw)
+def ask_ai_with_fallback(prompt, expect_json=True):
+    primary_err = ""
+    if PRIMARY_AI_KEY:
+        try:
+            print("Primary AI (Gemini) se request bhej rahe hain...")
+            base_url = "https://generativelanguage.googleapis.com/v1beta/models/"
+            url = base_url + "gemini-3.5-flash-lite:generateContent?key=" + PRIMARY_AI_KEY
+            gen_cfg = {"maxOutputTokens": 8192, "temperature": 0.7}
+            if expect_json:
+                gen_cfg["responseMimeType"] = "application/json"
+            payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
+            resp = requests.post(url, json=payload, timeout=90)
+            if resp.ok:
+                raw = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                return extract_json_safely(raw) if expect_json else raw
+            primary_err = f"Gemini HTTP {resp.status_code}"
+        except Exception as e:
+            primary_err = str(e)
 
+    print(f"Primary AI ({primary_err}) busy/fail. Backup AI (OpenRouter) par switch kar rahe hain...")
+    if not BACKUP_AI_KEY:
+        raise RuntimeError(f"Primary fail aur BACKUP_AI_KEY missing: {primary_err}")
 
-def call_openrouter_backup(api_key, prompt):
-    clean_key = "sk-" + api_key[3:] if api_key.lower().startswith("sk-") else api_key
-    url = "https://openrouter.ai/api/v1/chat/completions"
+    clean_key = "sk-" + BACKUP_AI_KEY[3:] if BACKUP_AI_KEY.lower().startswith("sk-") else BACKUP_AI_KEY
+    or_url = "https://openrouter.ai/api/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {clean_key}",
         "Content-Type": "application/json",
@@ -185,59 +193,61 @@ def call_openrouter_backup(api_key, prompt):
         "X-Title": "MK Official Deals"
     }
     last_err = ""
-    for model_name in ["openrouter/free", "meta-llama/llama-3.3-70b-instruct:free", "google/gemma-3-27b-it:free"]:
+    for model_name in ["meta-llama/llama-3.3-70b-instruct:free", "google/gemma-3-27b-it:free", "openrouter/free"]:
         payload = {
             "model": model_name,
             "messages": [{"role": "user", "content": prompt}],
             "max_tokens": 6000,
             "temperature": 0.7
         }
-        resp = requests.post(url, headers=headers, json=payload, timeout=90)
+        resp = requests.post(or_url, headers=headers, json=payload, timeout=90)
         if resp.ok:
             raw = resp.json()["choices"][0]["message"]["content"]
-            return extract_json_safely(raw)
-        last_err = f"OpenRouter ({model_name}) HTTP {resp.status_code}: {resp.text[:250]}"
+            try:
+                return extract_json_safely(raw) if expect_json else raw
+            except Exception as parse_err:
+                last_err = f"Parse error ({model_name}): {parse_err}"
+                continue
+        last_err = f"OpenRouter ({model_name}) HTTP {resp.status_code}"
     raise RuntimeError(last_err)
+
+
 def generate_content(deal_text, direct_tg_post_url, main_img_url, discount_pct):
-    prompt = f"""
-You are a real, experienced Indian e-commerce product specialist writing a detailed product showcase & buyer's guide page (feeling just like an Amazon / Flipkart product detail & review page, NOT a generic blog post).
+    meta_prompt = f"""
+Extract e-commerce product card info from this Telegram deal. Return ONLY valid JSON with these 6 keys (keep values concise, no raw newlines inside strings):
+- "blog_title": Clean SEO e-commerce product title (58-70 chars)
+- "product_short_name": Clean 3-6 word product name in English for 3D image generation
+- "offer_price": Deal price (e.g. "₹499" or "Check Deal Price")
+- "mrp_price": Original MRP (e.g. "₹1,999" or "Limited Offer")
+- "highlights_list": HTML string of 4 <li> items summarizing key product highlights
+- "faqs": Array of 5 buyer Q&A objects: [{{"q": "Question?", "a": "Clear helpful answer."}}]
 
-Read the Telegram deal details carefully:
---- DEAL DETAILS ---
+DEAL TEXT:
 {deal_text}
----
-
-STRICT INSTRUCTIONS:
-1. Length & Depth: Write a comprehensive, rich, human-sounding article of 1,500 to 2,000 words. Do not summarize or cut short. Explain every practical aspect in depth so a buyer gets complete clarity before clicking Buy Now.
-2. Natural Human Tone: Write like a genuine Indian buyer/reviewer talking naturally in clear English mixed with easy, conversational Hindi (Hinglish) where helpful. Avoid robotic AI phrases.
-3. Factual Honesty: Use ONLY the price, discount, and product facts present in the deal text or standard category utility. Never invent fake warranty periods, fake model numbers, or false claims.
-4. Return ONLY valid JSON (no extra text outside JSON) with these exact 7 keys:
-   - "blog_title": Clean e-commerce style SEO product title (58-70 chars)
-   - "product_short_name": Clean 3-6 word product name for 3D render generation (in English only)
-   - "offer_price": Extracted deal price (e.g., "₹499" or "Check Deal Price")
-   - "mrp_price": Extracted regular MRP (e.g., "₹1,999" or "Limited Offer")
-   - "highlights_list": HTML string of 4-5 <li> bullet points summarizing key product highlights.
-   - "article_sections_html": Detailed 1,500-2,000 word HTML body using clean <h2>, <h3>, <p>, <ul><li>, and one HTML comparison table (<table style="width:100%;border-collapse:collapse;margin:20px 0;font-size:15px;border:1px solid #e2e8f0;">). Cover Product Overview, Design & Everyday Usability, Key Specifications & Deal Breakdown Table, Value-for-Money Analysis, Honest Pros & Cons, and Step-by-Step Guide to Claim This Offer via Telegram ({direct_tg_post_url}).
-   - "faqs": A JSON array of 5 realistic buyer questions and detailed answers: [{{"q": "...", "a": "..."}}]
 """
+    data = ask_ai_with_fallback(meta_prompt, expect_json=True)
 
-    data = None
-    primary_err = None
+    article_prompt = f"""
+You are an experienced Indian e-commerce product specialist writing a detailed product detail & buyer's guide page (feeling just like an Amazon / Flipkart product showcase page, NOT a generic blog post).
 
-    if PRIMARY_AI_KEY:
-        try:
-            print("Primary AI (Gemini) se article generate kiya ja raha hai...")
-            data = call_gemini_primary(PRIMARY_AI_KEY, prompt)
-            print("Primary AI (Gemini) safal raha!")
-        except Exception as e:
-            primary_err = e
-            print(f"Primary AI busy/fail ({e}). Backup AI (OpenRouter) par switch kar rahe hain...")
+DEAL DETAILS:
+{deal_text}
+Direct Telegram Offer Link: {direct_tg_post_url}
 
-    if data is None:
-        if not BACKUP_AI_KEY:
-            raise RuntimeError(f"Primary AI fail hua aur BACKUP_AI_KEY set nahi hai: {primary_err}")
-        data = call_openrouter_backup(BACKUP_AI_KEY, prompt)
-        print("Backup AI (OpenRouter) safal raha!")
+INSTRUCTIONS:
+1. Write a comprehensive, human-sounding review of **1,500 to 2,000 words** in natural English mixed with easy conversational Hindi (Hinglish).
+2. Return ONLY clean HTML using `<h2>`, `<h3>`, `<p>`, `<ul><li>`, and one comparison `<table style="width:100%;border-collapse:collapse;margin:20px 0;font-size:15px;border:1px solid #e2e8f0;">`. Do NOT include `<html>`, `<body>`, or markdown ```html fences.
+3. Cover thoroughly:
+   - Product Overview & First Impressions
+   - Design, Build Quality & Everyday Indian Use
+   - Key Specifications & Deal Breakdown Table
+   - Value-for-Money & Market Price Comparison
+   - Honest Pros & Cons (Fayde aur Nuksan)
+   - Step-by-Step Guide on how clicking "Buy Now" opens our official Telegram deal post ({direct_tg_post_url}) where the direct store link is waiting.
+"""
+    article_html = ask_ai_with_fallback(article_prompt, expect_json=False).strip()
+    article_html = re.sub(r"^```(?:html)?\s*", "", article_html)
+    article_html = re.sub(r"\s*```$", "", article_html)
 
     clean_prod_query = urllib.parse.quote(
         f"3D studio product render of {data.get('product_short_name', 'modern gadget product')}, clean minimal e-commerce lighting, white and soft grey studio background, ultra sharp 3D product photography"
@@ -321,7 +331,7 @@ STRICT INSTRUCTIONS:
       </div>
 
       <div style="font-size:16px;color:#1e293b;line-height:1.8;">
-        {data['article_sections_html']}
+        {article_html}
       </div>
 
       {MID_BANNER_468X60}
