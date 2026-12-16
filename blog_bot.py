@@ -234,9 +234,8 @@ def ask_ai_with_fallback(prompt, expect_json=True):
             return extract_json_safely(raw) if expect_json else raw
         except Exception as e:
             errors.append(f"{model_name} err: {e}")
-
-    raise RuntimeError("Sabhi AI models fail hue -> " + " | ".join(errors))
-  def generate_content(deal_text, direct_tg_post_url, main_img_url, discount_pct):
+raise RuntimeError("Sabhi AI models fail hue -> " + " | ".join(errors))
+def generate_content(deal_text, direct_tg_post_url, main_img_url, discount_pct):
     meta_prompt = f"""
 Analyze this Telegram product deal and extract structured details. Return ONLY valid JSON with these 7 keys (no raw newlines inside strings):
 - "is_single_specific_product": true ONLY if this is a specific physical product (like glasses, watch, earbuds, shoes, shirt, mixer, trimmer, bag, mobile accessory), OR false if it is just a generic storewide sale banner ("Myntra Loot", "Amazon Sale", "Flat 90% off on Store", coupon code, or non-product post)
