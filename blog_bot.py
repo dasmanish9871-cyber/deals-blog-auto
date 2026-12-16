@@ -29,8 +29,8 @@ SENDER_GMAIL = "manishkraja865@gmail.com"
 GMAIL_APP_PASSWORD = os.environ["GMAIL_APP_PASSWORD"].strip().replace(" ", "")
 BLOGGER_SECRET_EMAIL = os.environ["BLOGGER_SECRET_EMAIL"].strip()
 
-BLOG_URL = "https://mkofficiallinks.blogspot.com"
-SMART_LINK = "https://asiafilm.org/4/43349fd1330704e95bcc1d9cc955d248"
+BLOG_URL = "https://" + "mkofficiallinks.blogspot.com"
+SMART_LINK = "https://" + "asiafilm.org/4/43349fd1330704e95bcc1d9cc955d248"
 
 # --- Adsterra Ad Units ---
 TOP_BANNER_728X90 = """
@@ -117,8 +117,9 @@ def create_clean_product_card_image(img_bytes, discount_text="HOT DEAL"):
 
 
 def upload_to_imgbb(image_io):
+    imgbb_endpoint = "https://" + "api.imgbb.com/1/upload"
     resp = requests.post(
-        "https://api.imgbb.com/1/upload",
+        imgbb_endpoint,
         data={"key": IMGBB_API_KEY},
         files={"image": ("product_showcase.jpg", image_io, "image/jpeg")},
         timeout=30
@@ -162,56 +163,67 @@ def extract_json_safely(raw_text):
 
 
 def ask_ai_with_fallback(prompt, expect_json=True):
-    primary_err = ""
+    errors = []
     if PRIMARY_AI_KEY:
-        try:
-            print("Primary AI (Gemini) se request bhej rahe hain...")
-            base_url = "https://generativelanguage.googleapis.com/v1beta/models/"
-            url = base_url + "gemini-3.5-flash-lite:generateContent?key=" + PRIMARY_AI_KEY
-            gen_cfg = {"maxOutputTokens": 8192, "temperature": 0.7}
-            if expect_json:
-                gen_cfg["responseMimeType"] = "application/json"
-            payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
-            resp = requests.post(url, json=payload, timeout=90)
-            if resp.ok:
-                raw = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                return extract_json_safely(raw) if expect_json else raw
-            primary_err = f"Gemini HTTP {resp.status_code}"
-        except Exception as e:
-            primary_err = str(e)
+        base_url = "https://" + "[generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)"
+        for g_model in ["gemini-3.5-flash-lite", "gemini-2.5-flash"]:
+            try:
+                print(f"Primary AI ({g_model}) se request bhej rahe hain...")
+                url = base_url + f"{g_model}:generateContent?key=" + PRIMARY_AI_KEY
+                gen_cfg = {"maxOutputTokens": 8192, "temperature": 0.7}
+                if expect_json:
+                    gen_cfg["responseMimeType"] = "application/json"
+                payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
+                resp = requests.post(url, json=payload, timeout=90)
+                if resp.ok:
+                    raw = resp.json().get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text")
+                    if raw and isinstance(raw, str):
+                        return extract_json_safely(raw) if expect_json else raw
+                errors.append(f"{g_model} HTTP {resp.status_code}")
+            except Exception as e:
+                errors.append(f"{g_model}: {e}")
 
-    print(f"Primary AI ({primary_err}) busy/fail. Backup AI (OpenRouter) par switch kar rahe hain...")
+    print(f"Primary AI busy/fail ({' | '.join(errors)}). Backup AI (OpenRouter) par switch kar rahe hain...")
     if not BACKUP_AI_KEY:
-        raise RuntimeError(f"Primary fail aur BACKUP_AI_KEY missing: {primary_err}")
+        raise RuntimeError(f"Primary fail aur BACKUP_AI_KEY missing: {' | '.join(errors)}")
 
     clean_key = "sk-" + BACKUP_AI_KEY[3:] if BACKUP_AI_KEY.lower().startswith("sk-") else BACKUP_AI_KEY
-    or_url = "https://openrouter.ai/api/v1/chat/completions"
+    or_url = "https://" + "openrouter.ai/api/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {clean_key}",
         "Content-Type": "application/json",
         "HTTP-Referer": BLOG_URL,
         "X-Title": "MK Official Deals"
     }
-    last_err = ""
-    for model_name in ["meta-llama/llama-3.3-70b-instruct:free", "google/gemma-3-27b-it:free", "openrouter/free"]:
-        payload = {
-            "model": model_name,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": 6000,
-            "temperature": 0.7
-        }
-        resp = requests.post(or_url, headers=headers, json=payload, timeout=90)
-        if resp.ok:
-            raw = resp.json()["choices"][0]["message"]["content"]
-            try:
-                return extract_json_safely(raw) if expect_json else raw
-            except Exception as parse_err:
-                last_err = f"Parse error ({model_name}): {parse_err}"
+    or_models = [
+        "google/gemma-3-27b-it:free",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "mistralai/mistral-small-3.1-24b-instruct:free",
+        "openrouter/free"
+    ]
+    for model_name in or_models:
+        try:
+            print(f"OpenRouter model try kar rahe hain: {model_name}")
+            payload = {
+                "model": model_name,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": 6000,
+                "temperature": 0.7
+            }
+            resp = requests.post(or_url, headers=headers, json=payload, timeout=90)
+            if not resp.ok:
+                errors.append(f"{model_name} HTTP {resp.status_code}: {resp.text[:120]}")
                 continue
-        last_err = f"OpenRouter ({model_name}) HTTP {resp.status_code}"
-    raise RuntimeError(last_err)
+            msg_obj = resp.json().get("choices", [{}])[0].get("message", {})
+            raw = msg_obj.get("content") or msg_obj.get("reasoning")
+            if not raw or not isinstance(raw, str):
+                errors.append(f"{model_name}: empty response")
+                continue
+            return extract_json_safely(raw) if expect_json else raw
+        except Exception as e:
+            errors.append(f"{model_name} err: {e}")
 
-
+    raise RuntimeError("Sabhi AI models fail hue -> " + " | ".join(errors))
 def generate_content(deal_text, direct_tg_post_url, main_img_url, discount_pct):
     meta_prompt = f"""
 Extract e-commerce product card info from this Telegram deal. Return ONLY valid JSON with these 6 keys (keep values concise, no raw newlines inside strings):
@@ -252,7 +264,7 @@ INSTRUCTIONS:
     clean_prod_query = urllib.parse.quote(
         f"3D studio product render of {data.get('product_short_name', 'modern gadget product')}, clean minimal e-commerce lighting, white and soft grey studio background, ultra sharp 3D product photography"
     )
-    img_base = "https://image.pollinations.ai/prompt/"
+    img_base = "https://" + "image.pollinations.ai/prompt/"
     extra_3d_img_url = img_base + clean_prod_query + "?width=900&height=650&nologo=true&seed=42"
 
     faq_items_html = ""
@@ -431,7 +443,7 @@ async def main():
         await client.disconnect()
         return
 
-    direct_post_link = f"https://t.me/{CHANNEL_USERNAME}/{best_msg.id}"
+    direct_post_link = "https://" + f"t.me/{CHANNEL_USERNAME}/{best_msg.id}"
     photo_bytes = await best_msg.download_media(bytes)
 
     clean_img_io = create_clean_product_card_image(photo_bytes, f"{best_discount}% OFF")
