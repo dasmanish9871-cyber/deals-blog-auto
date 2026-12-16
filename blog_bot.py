@@ -7,23 +7,22 @@ from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont
 from telethon import TelegramClient
 from telethon.sessions import StringSession
-import google.generativeai as genai
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
-# --- Environment Secrets ---
-API_ID = int(os.environ["TELEGRAM_API_ID"])
-API_HASH = os.environ["TELEGRAM_API_HASH"]
-SESSION_STR = os.environ["TELEGRAM_SESSION"]
+# --- Environment Secrets (Cleaned with .strip()) ---
+API_ID = int(os.environ["TELEGRAM_API_ID"].strip())
+API_HASH = os.environ["TELEGRAM_API_HASH"].strip()
+SESSION_STR = os.environ["TELEGRAM_SESSION"].strip().replace(" ", "").replace("\n", "")
 CHANNEL_USERNAME = "publiclinkmk"
 
-GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
-IMGBB_API_KEY = os.environ["IMGBB_API_KEY"]
+GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
+IMGBB_API_KEY = os.environ["IMGBB_API_KEY"].strip()
 
 SENDER_GMAIL = "manishkraja865@gmail.com"
-GMAIL_APP_PASSWORD = os.environ["GMAIL_APP_PASSWORD"]
-BLOGGER_SECRET_EMAIL = os.environ["BLOGGER_SECRET_EMAIL"]
+GMAIL_APP_PASSWORD = os.environ["GMAIL_APP_PASSWORD"].strip().replace(" ", "")
+BLOGGER_SECRET_EMAIL = os.environ["BLOGGER_SECRET_EMAIL"].strip()
 
 BLOG_URL = "https://mkofficiallinks.blogspot.com"
 PINTEREST_URL = "https://in.pinterest.com/dasmanish9871/"
@@ -87,28 +86,22 @@ SOCIAL_AND_POPUNDER_SCRIPTS = """
 <script data-cfasync="false" src="https://accountut.com/1/d72c256f8c25c82749785fd27f3da2cb"></script>
 """
 
-genai.configure(api_key=GEMINI_API_KEY)
-
 
 def create_branded_banner(img_bytes, discount_text="HOT LOOT", short_headline="TODAY'S BEST LOOT DEAL"):
-    """Blog और Pinterest के लिए 1000x1500 वर्टिकल ब्रांडेड इमेज बनाता है"""
     base = Image.open(BytesIO(img_bytes)).convert("RGB")
     w, h = 1000, 1500
     canvas = Image.new("RGB", (w, h), (254, 252, 232))
     draw = ImageDraw.Draw(canvas)
 
-    # Top Header & Bottom Footer Bars
     draw.rectangle([0, 0, w, 170], fill=(185, 28, 28))
     draw.rectangle([0, h - 180, w, h], fill=(15, 23, 42))
 
-    # Center Product Card
     draw.rounded_rectangle([60, 210, w - 60, h - 220], radius=28, fill=(255, 255, 255), outline=(251, 191, 36), width=6)
     base.thumbnail((780, 820), Image.Resampling.LANCZOS)
     x = (w - base.width) // 2
     y = 330 + (820 - base.height) // 2
     canvas.paste(base, (x, y))
 
-    # Discount Pill Badge
     draw.rounded_rectangle([290, 230, 710, 310], radius=20, fill=(22, 163, 74))
 
     try:
@@ -142,7 +135,6 @@ def upload_to_imgbb(image_io):
 
 
 def get_already_posted_ids():
-    """पिछली 25 ब्लॉग पोस्ट्स चेक करके डुप्लिकेट रोकता है"""
     try:
         r = requests.get(f"{BLOG_URL}/feeds/posts/default?max-results=25", timeout=15)
         return set(re.findall(r"t\.me/publiclinkmk/(\d+)", r.text))
@@ -151,8 +143,6 @@ def get_already_posted_ids():
 
 
 def generate_content(deal_text, direct_tg_post_url, banner_image_url):
-    model = genai.GenerativeModel("gemini-2.5-flash")
-
     prompt = f"""
 You are an honest Indian shopping deal writer. Read the Telegram deal below:
 
@@ -161,35 +151,41 @@ You are an honest Indian shopping deal writer. Read the Telegram deal below:
 ---
 
 STRICT RULES:
-1. Write in natural **English + Hindi (Hinglish) mix**—clear English headings & SEO keywords, easy-to-read Hinglish explanations.
+1. Write in natural English + Hindi (Hinglish) mix—clear English headings & SEO keywords, easy-to-read Hinglish explanations.
 2. Only state factual details present in the deal text or basic product category utility. Never invent fake guarantees or false specs.
 3. Return ONLY valid JSON with these 3 keys:
-   - `"blog_title"`: Catchy English SEO title (55-68 chars)
-   - `"short_banner_text"`: 2-3 words for image header (e.g. "BUDGET GADGET DEAL")
-   - `"html_body"`: Complete HTML blog article with this exact structure:
-     * Top Banner Ad: `{TOP_BANNER_728X90}`
-     * Product Banner Image: `<div style="text-align:center;margin:15px 0;"><img src="{banner_image_url}" alt="Loot Deal" style="max-width:100%;max-height:560px;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,0.12);"/></div>`
+   - "blog_title": Catchy English SEO title (55-68 chars)
+   - "short_banner_text": 2-3 words for image header (e.g. "BUDGET GADGET DEAL")
+   - "html_body": Complete HTML blog article with this exact structure:
+     * Top Banner Ad: {TOP_BANNER_728X90}
+     * Product Banner Image: <div style="text-align:center;margin:15px 0;"><img src="{banner_image_url}" alt="Loot Deal" style="max-width:100%;max-height:560px;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,0.12);"/></div>
      * Short intro paragraph (2-3 sentences explaining the price drop).
-     * Clean HTML Comparison Table (`<table style="width:100%;border-collapse:collapse;margin:18px 0;font-size:15px;border:1px solid #cbd5e1;">`) with styled header (`background:#0f172a;color:#fff;`) and bordered cells (`padding:10px;border:1px solid #cbd5e1;`): Product Name, Offer Price, Regular MRP, Total Discount, Best For.
-     * Native Ad right after table: `{NATIVE_BANNER_HTML}`
-     * `<h2>Why This Deal Is Worth Checking (मुख्य बातें)</h2>` with 3-4 practical bullet points.
-     * Mid Banner Ad: `{MID_BANNER_468X60}`
+     * Clean HTML Comparison Table (<table style="width:100%;border-collapse:collapse;margin:18px 0;font-size:15px;border:1px solid #cbd5e1;">) with styled header (background:#0f172a;color:#fff;) and bordered cells (padding:10px;border:1px solid #cbd5e1;): Product Name, Offer Price, Regular MRP, Total Discount, Best For.
+     * Native Ad right after table: {NATIVE_BANNER_HTML}
+     * <h2>Why This Deal Is Worth Checking (मुख्य बातें)</h2> with 3-4 practical bullet points.
+     * Mid Banner Ad: {MID_BANNER_468X60}
      * Primary Buy Now Button (Direct Telegram Product Link):
-       `<div style="text-align:center;margin:25px 0;"><a href="{direct_tg_post_url}" target="_blank" rel="nofollow noopener" style="background:#16a34a;color:#ffffff;padding:15px 30px;text-decoration:none;font-weight:bold;border-radius:8px;display:inline-block;font-size:18px;">🛒 Buy Now / View Deal on Telegram</a></div>`
+       <div style="text-align:center;margin:25px 0;"><a href="{direct_tg_post_url}" target="_blank" rel="nofollow noopener" style="background:#16a34a;color:#ffffff;padding:15px 30px;text-decoration:none;font-weight:bold;border-radius:8px;display:inline-block;font-size:18px;">🛒 Buy Now / View Deal on Telegram</a></div>
      * Secondary Smartlink Offer Box:
-       `<div style="background:#f8fafc;border:1px dashed #94a3b8;padding:15px;border-radius:8px;text-align:center;margin:20px 0;"><p style="margin:0 0 8px 0;font-size:14px;color:#334155;">Want to explore more flash deals & hidden discounts today?</p><a href="{SMART_LINK}" target="_blank" rel="nofollow sponsored noopener" style="background:#2563eb;color:#ffffff;padding:11px 22px;text-decoration:none;border-radius:6px;font-weight:600;display:inline-block;">🔥 Check More Today's Deals</a></div>`
+       <div style="background:#f8fafc;border:1px dashed #94a3b8;padding:15px;border-radius:8px;text-align:center;margin:20px 0;"><p style="margin:0 0 8px 0;font-size:14px;color:#334155;">Want to explore more flash deals & hidden discounts today?</p><a href="{SMART_LINK}" target="_blank" rel="nofollow sponsored noopener" style="background:#2563eb;color:#ffffff;padding:11px 22px;text-decoration:none;border-radius:6px;font-weight:600;display:inline-block;">🔥 Check More Today's Deals</a></div>
      * Social Media Connect Card:
-       `<div style="background:linear-gradient(135deg,#0f172a,#1e293b);color:#fff;padding:18px;border-radius:12px;margin:24px 0;text-align:center;"><h3 style="margin:0 0 8px 0;color:#facc15;">Join Our Official Deal Channels</h3><p style="margin:0 0 12px 0;font-size:14px;color:#cbd5e1;">Get instant 50%–80% OFF price drop alerts daily:</p><a href="https://t.me/publiclinkmk" target="_blank" style="background:#0088cc;color:#fff;padding:9px 16px;border-radius:6px;text-decoration:none;margin:4px;display:inline-block;font-weight:bold;">Telegram (@publiclinkmk)</a> <a href="{PINTEREST_URL}" target="_blank" style="background:#e60023;color:#fff;padding:9px 16px;border-radius:6px;text-decoration:none;margin:4px;display:inline-block;font-weight:bold;">Pinterest Deals</a> <a href="{BLOG_URL}" target="_blank" style="background:#f97316;color:#fff;padding:9px 16px;border-radius:6px;text-decoration:none;margin:4px;display:inline-block;font-weight:bold;">Official Blog</a></div>`
-     * Bottom 300x250 Ad: `{BOTTOM_BANNER_300X250}`
+       <div style="background:linear-gradient(135deg,#0f172a,#1e293b);color:#fff;padding:18px;border-radius:12px;margin:24px 0;text-align:center;"><h3 style="margin:0 0 8px 0;color:#facc15;">Join Our Official Deal Channels</h3><p style="margin:0 0 12px 0;font-size:14px;color:#cbd5e1;">Get instant 50%–80% OFF price drop alerts daily:</p><a href="https://t.me/publiclinkmk" target="_blank" style="background:#0088cc;color:#fff;padding:9px 16px;border-radius:6px;text-decoration:none;margin:4px;display:inline-block;font-weight:bold;">Telegram (@publiclinkmk)</a> <a href="{PINTEREST_URL}" target="_blank" style="background:#e60023;color:#fff;padding:9px 16px;border-radius:6px;text-decoration:none;margin:4px;display:inline-block;font-weight:bold;">Pinterest Deals</a> <a href="{BLOG_URL}" target="_blank" style="background:#f97316;color:#fff;padding:9px 16px;border-radius:6px;text-decoration:none;margin:4px;display:inline-block;font-weight:bold;">Official Blog</a></div>
+     * Bottom 300x250 Ad: {BOTTOM_BANNER_300X250}
      * Terms & Affiliate Disclaimer:
-       `<div style="font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:12px;margin-top:18px;"><strong>Terms & Affiliate Disclaimer:</strong> Prices, discounts, and stock availability on e-commerce platforms are subject to change without notice. Some links on this page may be affiliate links, meaning we may earn a small commission at zero extra cost to you.</div>`
+       <div style="font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:12px;margin-top:18px;"><strong>Terms & Affiliate Disclaimer:</strong> Prices, discounts, and stock availability on e-commerce platforms are subject to change without notice. Some links on this page may be affiliate links, meaning we may earn a small commission at zero extra cost to you.</div>
 """
 
-    response = model.generate_content(prompt, generation_config={"response_mime_type": "application/json"})
-    data = json.loads(response.text)
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json"}
+    }
+    resp = requests.post(url, json=payload, timeout=45)
+    resp.raise_for_status()
+    raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+    data = json.loads(raw_text)
     body = data["html_body"]
 
-    # सुनिश्चित करें कि सभी ज़रूरी एड स्क्रिप्ट्स पोस्ट में मौजूद रहें
     if "93ab57165ce3755c3bbcffe3628b24c6" not in body:
         body = TOP_BANNER_728X90 + body
     if "container-42bef45e5ac5aa303dcbb4d31eef86b1" not in body:
@@ -212,7 +208,7 @@ def publish_to_blogger(title, html_body):
     msg.attach(MIMEText(html_body, "html", "utf-8"))
 
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
-        server.login(SENDER_GMAIL, GMAIL_APP_PASSWORD.replace(" ", ""))
+        server.login(SENDER_GMAIL, GMAIL_APP_PASSWORD)
         server.sendmail(SENDER_GMAIL, BLOGGER_SECRET_EMAIL, msg.as_string())
 
 
