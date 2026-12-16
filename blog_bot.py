@@ -19,8 +19,7 @@ API_HASH = os.environ["TELEGRAM_API_HASH"].strip()
 SESSION_STR = os.environ["TELEGRAM_SESSION"].strip().replace(" ", "").replace("\n", "")
 CHANNEL_USERNAME = "publiclinkmk"
 
-PRIMARY_AI_KEY = os.environ.get("PRIMARY_AI_KEY", "").strip()
-BACKUP_AI_KEY = os.environ.get("BACKUP_AI_KEY", "").strip()
+AI_API_KEY = os.environ["PRIMARY_AI_KEY"].strip()
 IMGBB_API_KEY = os.environ["IMGBB_API_KEY"].strip()
 
 SENDER_GMAIL = "manishkraja865@gmail.com"
@@ -159,40 +158,6 @@ def get_latest_published_post_url():
     return BLOG_URL
 
 
-def call_ai_provider(api_key, prompt):
-    """Google AI Studio (AQ. aur AIza) aur Groq (gsk_) ko sahi endpoint par call karta hai"""
-    if api_key.lower().startswith("gsk_"):
-        clean_key = "gsk_" + api_key[4:]
-        url = "https://api.groq.com/openai/v1/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {clean_key}",
-            "Content-Type": "application/json"
-        }
-        payload = {
-            "model": "llama-3.3-70b-versatile",
-            "messages": [{"role": "user", "content": prompt}],
-            "response_format": {"type": "json_object"}
-        }
-        resp = requests.post(url, headers=headers, json=payload, timeout=45)
-        if not resp.ok:
-            raise RuntimeError(f"Groq HTTP {resp.status_code}: {resp.text[:250]}")
-        return json.loads(resp.json()["choices"][0]["message"]["content"])
-
-    else:
-        last_err = ""
-        for model_name in ["gemini-2.5-flash", "gemini-2.0-flash"]:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"responseMimeType": "application/json"}
-            }
-            resp = requests.post(url, json=payload, timeout=45)
-            if resp.ok:
-                return json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
-            last_err = f"Gemini ({model_name}) HTTP {resp.status_code}: {resp.text[:250]}"
-        raise RuntimeError(last_err)
-
-
 def generate_content(deal_text, direct_tg_post_url, banner_image_url):
     prompt = f"""
 You are an honest Indian shopping deal writer. Read the Telegram deal below:
@@ -226,25 +191,16 @@ STRICT RULES:
        <div style="font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:12px;margin-top:18px;"><strong>Terms & Affiliate Disclaimer:</strong> Prices, discounts, and stock availability on e-commerce platforms are subject to change without notice. Some links on this page may be affiliate links, meaning we may earn a small commission at zero extra cost to you.</div>
 """
 
-    keys = [k for k in [PRIMARY_AI_KEY, BACKUP_AI_KEY] if k]
-    if not keys:
-        raise ValueError("Koi bhi AI API Key (PRIMARY_AI_KEY ya BACKUP_AI_KEY) set nahi hai!")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={AI_API_KEY}"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json"}
+    }
+    resp = requests.post(url, json=payload, timeout=45)
+    if not resp.ok:
+        raise RuntimeError(f"Gemini API Error {resp.status_code}: {resp.text}")
 
-    data = None
-    last_error = None
-    for idx, key in enumerate(keys, start=1):
-        try:
-            print(f"AI Key #{idx} se content generate kiya ja raha hai...")
-            data = call_ai_provider(key, prompt)
-            print(f"AI Key #{idx} safal rahi!")
-            break
-        except Exception as e:
-            print(f"AI Key #{idx} fail hui ya limit khatam hui ({e}). Backup API Key par switch kar rahe hain...")
-            last_error = e
-
-    if not data:
-        raise RuntimeError(f"Sabhi AI keys fail ho gayin. Aakhiri error: {last_error}")
-
+    data = json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
     body = data["html_body"]
 
     if "93ab57165ce3755c3bbcffe3628b24c6" not in body:
@@ -274,20 +230,14 @@ def publish_to_blogger(title, html_body):
 
 
 async def cleanup_old_trash(client, days=30):
-    """30 din se purane Telegram Saved Messages ('Blog Post' alerts) aur temporary kachra files ko delete karta hai"""
     cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
-    deleted_msgs = 0
-
     try:
         async for msg in client.iter_messages("me", limit=150):
             if msg.date and msg.date < cutoff_date:
                 if msg.text and "Blog Post" in msg.text:
                     await msg.delete()
-                    deleted_msgs += 1
-        if deleted_msgs > 0:
-            print(f"Auto-Cleanup: 30 din se purane {deleted_msgs} Saved Messages alerts delete kar diye gaye.")
-    except Exception as e:
-        print(f"Auto-Cleanup warning: {e}")
+    except Exception:
+        pass
 
     for ext in ("*.jpg", "*.jpeg", "*.png", "*.tmp"):
         for f in glob.glob(ext):
