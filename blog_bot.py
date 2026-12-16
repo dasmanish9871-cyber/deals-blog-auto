@@ -1,7 +1,6 @@
 import os
 import re
 import json
-import time
 import asyncio
 import requests
 from io import BytesIO
@@ -145,7 +144,6 @@ def get_already_posted_ids():
 
 
 def get_latest_published_post_url():
-    """नया ब्लॉग पब्लिश होने के बाद RSS से उसका सीधा लाइव URL निकालता है"""
     try:
         r = requests.get(f"{BLOG_URL}/feeds/posts/default?alt=json&max-results=1", timeout=15)
         data = r.json()
@@ -160,23 +158,38 @@ def get_latest_published_post_url():
 
 
 def call_ai_provider(api_key, prompt):
-    """Key के आधार पर Groq या Gemini API को कॉल करता है"""
+    """Key ke prefix ke hisaab se Groq, Vertex AI (AQ.) ya Gemini AI Studio ko call karta hai"""
     if api_key.lower().startswith("gsk_"):
-        # छोटा 'g' सुनिश्चित करें ताकि कॉपी-पेस्ट की गलती न हो
         clean_key = "gsk_" + api_key[4:]
         url = "https://api.groq.com/openai/v1/chat/completions"
         headers = {
             "Authorization": f"Bearer {clean_key}",
             "Content-Type": "application/json"
         }
+        # Groq ke liye pehle llama-3.1-8b-instant try karega, fail hone par mixtral
+        for model_name in ["llama-3.1-8b-instant", "mixtral-8x7b-32768"]:
+            payload = {
+                "model": model_name,
+                "messages": [{"role": "user", "content": prompt}],
+                "response_format": {"type": "json_object"}
+            }
+            resp = requests.post(url, headers=headers, json=payload, timeout=45)
+            if resp.ok:
+                return json.loads(resp.json()["choices"][0]["message"]["content"])
+        raise RuntimeError(f"Groq HTTP {resp.status_code}: {resp.text[:250]}")
+
+    elif api_key.startswith("AQ."):
+        # Google Cloud Vertex AI Express endpoint
+        url = f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key={api_key}"
         payload = {
-            "model": "llama-3.3-70b-versatile",
-            "messages": [{"role": "user", "content": prompt}],
-            "response_format": {"type": "json_object"}
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json"}
         }
-        resp = requests.post(url, headers=headers, json=payload, timeout=45)
-        resp.raise_for_status()
-        return json.loads(resp.json()["choices"][0]["message"]["content"])
+        resp = requests.post(url, json=payload, timeout=45)
+        if not resp.ok:
+            raise RuntimeError(f"Vertex HTTP {resp.status_code}: {resp.text[:250]}")
+        return json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
+
     else:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
         payload = {
@@ -184,7 +197,8 @@ def call_ai_provider(api_key, prompt):
             "generationConfig": {"responseMimeType": "application/json"}
         }
         resp = requests.post(url, json=payload, timeout=45)
-        resp.raise_for_status()
+        if not resp.ok:
+            raise RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:250]}")
         return json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
 
 
@@ -305,15 +319,12 @@ async def main():
     final_img_url = upload_to_imgbb(banner_io)
     final_html = content["html_body"].replace(placeholder_url, final_img_url)
 
-    # ब्लॉग पर पब्लिश करें
     publish_to_blogger(content["blog_title"], final_html)
     print(f"सफलतापूर्वक पब्लिश हुआ: {content['blog_title']}")
 
-    # Blogger पर पोस्ट लाइव होने के लिए 6 सेकंड रुकें ताकि उसका असली पोस्ट लिंक मिल सके
     await asyncio.sleep(6)
     published_blog_link = get_latest_published_post_url()
 
-    # Telegram Saved Messages ("me") में हिंदी में नोटिफिकेशन भेजें (चैनल पर नहीं)
     hindi_notification = (
         f"📝 **Blog Post**\n\n"
         f"✅ आपकी वेबसाइट पर एक नई डील पोस्ट सफलतापूर्वक पब्लिश हो गई है!\n\n"
