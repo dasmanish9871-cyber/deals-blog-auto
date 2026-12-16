@@ -175,7 +175,7 @@ def extract_json_safely(raw_text):
 def ask_ai_with_fallback(prompt, expect_json=True):
     errors = []
     if PRIMARY_AI_KEY:
-        base_url = PROTO + "[generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)"
+        base_url = PROTO + "generativelanguage.googleapis.com/v1beta/models/"
         for g_model in ["gemini-3.5-flash-lite", "gemini-2.5-flash"]:
             try:
                 print(f"Primary AI ({g_model}) se request bhej rahe hain...")
