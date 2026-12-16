@@ -2,6 +2,7 @@ import os
 import re
 import glob
 import json
+import time
 import urllib.parse
 import asyncio
 import requests
@@ -20,7 +21,8 @@ API_HASH = os.environ["TELEGRAM_API_HASH"].strip()
 SESSION_STR = os.environ["TELEGRAM_SESSION"].strip().replace(" ", "").replace("\n", "")
 CHANNEL_USERNAME = "publiclinkmk"
 
-AI_API_KEY = os.environ["PRIMARY_AI_KEY"].strip()
+PRIMARY_AI_KEY = os.environ.get("PRIMARY_AI_KEY", "").strip()
+BACKUP_AI_KEY = os.environ.get("BACKUP_AI_KEY", "").strip()
 IMGBB_API_KEY = os.environ["IMGBB_API_KEY"].strip()
 
 SENDER_GMAIL = "manishkraja865@gmail.com"
@@ -90,13 +92,11 @@ SOCIAL_AND_POPUNDER_SCRIPTS = """
 
 
 def create_clean_product_card_image(img_bytes, discount_text="HOT DEAL"):
-    """E-commerce store jaisa clean white studio product card image banata hai"""
     base = Image.open(BytesIO(img_bytes)).convert("RGB")
     w, h = 1000, 1000
     canvas = Image.new("RGB", (w, h), (255, 255, 255))
     draw = ImageDraw.Draw(canvas)
 
-    # Halka border aur top-left discount badge
     draw.rectangle([15, 15, w - 15, h - 15], outline=(226, 232, 240), width=4)
     base.thumbnail((820, 820), Image.Resampling.LANCZOS)
     x = (w - base.width) // 2
@@ -149,36 +149,17 @@ def get_latest_published_post_url():
     return BLOG_URL
 
 
-def generate_content(deal_text, direct_tg_post_url, main_img_url, discount_pct):
-    prompt = f"""
-You are a real, experienced Indian e-commerce product specialist writing a detailed product showcase & buyer's guide page (feeling just like an Amazon / Flipkart product detail & review page, NOT a generic blog post).
+def extract_json_safely(raw_text):
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    return json.loads(cleaned)
 
-Read the Telegram deal details carefully:
---- DEAL DETAILS ---
-{deal_text}
----
 
-STRICT INSTRUCTIONS:
-1. **Length & Depth (CRITICAL):** Write a comprehensive, rich, human-sounding article of **1,500 to 2,000 words**. Do not summarize or cut short. Explain every practical aspect in depth so a buyer gets complete clarity before clicking Buy Now.
-2. **Natural Human Tone:** Write like a genuine Indian buyer/reviewer talking naturally in clear English mixed with easy, conversational Hindi (Hinglish) where helpful. Avoid robotic AI phrases ("In conclusion", "Delve into", "Testament to", "Game-changer").
-3. **Factual Honesty:** Use ONLY the price, discount, and product facts present in the deal text or standard category utility. Never invent fake warranty periods, fake model numbers, or false claims.
-4. **Return ONLY valid JSON** with these exact 6 keys:
-   - "blog_title": Clean e-commerce style SEO product title (58-70 chars)
-   - "product_short_name": Clean 3-6 word product name for 3D render generation (in English only, e.g., "Wireless Bluetooth Neckband Earphones" or "Men Cotton Casual Shirt")
-   - "offer_price": Extracted deal price (e.g., "₹499" or "Check Deal Price")
-   - "mrp_price": Extracted regular MRP (e.g., "₹1,999" or "Limited Offer")
-   - "highlights_list": HTML string of 4-5 `<li>` bullet points summarizing key product highlights (like Amazon's "About this item" section).
-   - "article_sections_html": Detailed **1,500–2,000 word** HTML body using clean `<h2>`, `<h3>`, `<p>`, `<ul><li>`, and one HTML comparison table (`<table style="width:100%;border-collapse:collapse;margin:20px 0;font-size:15px;border:1px solid #e2e8f0;">`). Cover these sections thoroughly:
-     * **Product Overview & First Impressions** (What this product is, who it is made for, and why today's price drop makes it stand out)
-     * **Design, Build Quality & Everyday Usability** (Deep dive into how it performs in daily Indian household/personal use, comfort, durability, and convenience)
-     * **Key Specifications & Deal Breakdown Table** (Product Name, Deal Price, Regular MRP, Discount Percentage, Ideal Use Case, Stock Status)
-     * **Value-for-Money & Price Comparison Analysis** (How this offer compares against typical offline and online market prices)
-     * **Honest Pros & Cons (Fayde aur Nuksan)** (Balanced view so shoppers trust the recommendation)
-     * **Step-by-Step Guide: How to Claim This Offer via Telegram** (Explain clearly that clicking "Buy Now" opens our official Telegram deal post `{direct_tg_post_url}` where the verified direct store link is waiting, so they can grab the deal before price resets)
-   - "faqs": A JSON array of 5 realistic buyer questions and detailed answers: `[{{"q": "...", "a": "..."}}]`
-"""
-
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={AI_API_KEY}"
+def call_gemini_primary(api_key, prompt):
+    base_url = "https://generativelanguage.googleapis.com/v1beta/models/"
+    url = base_url + "gemini-3.5-flash-lite:generateContent?key=" + api_key
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -189,17 +170,81 @@ STRICT INSTRUCTIONS:
     }
     resp = requests.post(url, json=payload, timeout=90)
     if not resp.ok:
-        raise RuntimeError(f"Gemini API Error {resp.status_code}: {resp.text}")
+        raise RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:250]}")
+    raw = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+    return extract_json_safely(raw)
 
-    data = json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
 
-    # Product ka 3D Studio Render Image URL (100% free, zero-key)
+def call_openrouter_backup(api_key, prompt):
+    clean_key = "sk-" + api_key[3:] if api_key.lower().startswith("sk-") else api_key
+    url = "https://openrouter.ai/api/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {clean_key}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": BLOG_URL,
+        "X-Title": "MK Official Deals"
+    }
+    last_err = ""
+    for model_name in ["openrouter/free", "meta-llama/llama-3.3-70b-instruct:free", "google/gemma-3-27b-it:free"]:
+        payload = {
+            "model": model_name,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": 6000,
+            "temperature": 0.7
+        }
+        resp = requests.post(url, headers=headers, json=payload, timeout=90)
+        if resp.ok:
+            raw = resp.json()["choices"][0]["message"]["content"]
+            return extract_json_safely(raw)
+        last_err = f"OpenRouter ({model_name}) HTTP {resp.status_code}: {resp.text[:250]}"
+    raise RuntimeError(last_err)
+def generate_content(deal_text, direct_tg_post_url, main_img_url, discount_pct):
+    prompt = f"""
+You are a real, experienced Indian e-commerce product specialist writing a detailed product showcase & buyer's guide page (feeling just like an Amazon / Flipkart product detail & review page, NOT a generic blog post).
+
+Read the Telegram deal details carefully:
+--- DEAL DETAILS ---
+{deal_text}
+---
+
+STRICT INSTRUCTIONS:
+1. Length & Depth: Write a comprehensive, rich, human-sounding article of 1,500 to 2,000 words. Do not summarize or cut short. Explain every practical aspect in depth so a buyer gets complete clarity before clicking Buy Now.
+2. Natural Human Tone: Write like a genuine Indian buyer/reviewer talking naturally in clear English mixed with easy, conversational Hindi (Hinglish) where helpful. Avoid robotic AI phrases.
+3. Factual Honesty: Use ONLY the price, discount, and product facts present in the deal text or standard category utility. Never invent fake warranty periods, fake model numbers, or false claims.
+4. Return ONLY valid JSON (no extra text outside JSON) with these exact 7 keys:
+   - "blog_title": Clean e-commerce style SEO product title (58-70 chars)
+   - "product_short_name": Clean 3-6 word product name for 3D render generation (in English only)
+   - "offer_price": Extracted deal price (e.g., "₹499" or "Check Deal Price")
+   - "mrp_price": Extracted regular MRP (e.g., "₹1,999" or "Limited Offer")
+   - "highlights_list": HTML string of 4-5 <li> bullet points summarizing key product highlights.
+   - "article_sections_html": Detailed 1,500-2,000 word HTML body using clean <h2>, <h3>, <p>, <ul><li>, and one HTML comparison table (<table style="width:100%;border-collapse:collapse;margin:20px 0;font-size:15px;border:1px solid #e2e8f0;">). Cover Product Overview, Design & Everyday Usability, Key Specifications & Deal Breakdown Table, Value-for-Money Analysis, Honest Pros & Cons, and Step-by-Step Guide to Claim This Offer via Telegram ({direct_tg_post_url}).
+   - "faqs": A JSON array of 5 realistic buyer questions and detailed answers: [{{"q": "...", "a": "..."}}]
+"""
+
+    data = None
+    primary_err = None
+
+    if PRIMARY_AI_KEY:
+        try:
+            print("Primary AI (Gemini) se article generate kiya ja raha hai...")
+            data = call_gemini_primary(PRIMARY_AI_KEY, prompt)
+            print("Primary AI (Gemini) safal raha!")
+        except Exception as e:
+            primary_err = e
+            print(f"Primary AI busy/fail ({e}). Backup AI (OpenRouter) par switch kar rahe hain...")
+
+    if data is None:
+        if not BACKUP_AI_KEY:
+            raise RuntimeError(f"Primary AI fail hua aur BACKUP_AI_KEY set nahi hai: {primary_err}")
+        data = call_openrouter_backup(BACKUP_AI_KEY, prompt)
+        print("Backup AI (OpenRouter) safal raha!")
+
     clean_prod_query = urllib.parse.quote(
         f"3D studio product render of {data.get('product_short_name', 'modern gadget product')}, clean minimal e-commerce lighting, white and soft grey studio background, ultra sharp 3D product photography"
     )
-    extra_3d_img_url = f"https://image.pollinations.ai/prompt/{clean_prod_query}?width=900&height=650&nologo=true&seed=42"
+    img_base = "https://image.pollinations.ai/prompt/"
+    extra_3d_img_url = img_base + clean_prod_query + "?width=900&height=650&nologo=true&seed=42"
 
-    # Interactive FAQ Accordion (+ icon ke saath, click karne par answer khulega)
     faq_items_html = ""
     for item in data.get("faqs", []):
         q_text = item.get("q", "")
@@ -216,11 +261,9 @@ STRICT INSTRUCTIONS:
         </details>
         """
 
-    # Amazon / Flipkart Product Page jaisa complete E-Commerce Layout
     full_html = f"""
     <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1e293b;line-height:1.7;max-width:860px;margin:0 auto;">
 
-      <!-- Top Small Official Website Button -->
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid #e2e8f0;">
         <a href="{BLOG_URL}" target="_blank" style="background:#0f172a;color:#ffffff;font-size:12px;font-weight:600;padding:5px 12px;border-radius:20px;text-decoration:none;display:inline-block;">
           🌐 Official Website
@@ -230,7 +273,6 @@ STRICT INSTRUCTIONS:
 
       {TOP_BANNER_728X90}
 
-      <!-- E-Commerce Store Product Showcase Box -->
       <div style="border:1px solid #e2e8f0;border-radius:14px;padding:18px;background:#ffffff;box-shadow:0 4px 16px rgba(15,23,42,0.06);margin:16px 0;">
         <div style="text-align:center;background:#ffffff;padding:8px;border-radius:10px;">
           <img src="{main_img_url}" alt="{data['blog_title']}" style="max-width:100%;max-height:460px;border-radius:10px;object-fit:contain;" />
@@ -251,7 +293,6 @@ STRICT INSTRUCTIONS:
             ⭐⭐⭐⭐☆ <span style="color:#0284c7;font-weight:600;">Top Rated Deal</span> | <span style="color:#16a34a;font-weight:600;">In Stock (Fast Moving)</span>
           </div>
 
-          <!-- Primary Buy Now Button -> Direct Telegram Product Post -->
           <div style="margin:16px 0 8px 0;">
             <a href="{direct_tg_post_url}" target="_blank" rel="nofollow noopener" style="display:block;text-align:center;background:linear-gradient(180deg,#ffd814,#f7ca00);color:#0f1111;border:1px solid #fcd200;padding:15px 20px;font-size:17px;font-weight:800;border-radius:28px;text-decoration:none;box-shadow:0 2px 6px rgba(0,0,0,0.12);">
               🛒 Buy Now on Telegram Store
@@ -261,7 +302,6 @@ STRICT INSTRUCTIONS:
             </div>
           </div>
 
-          <!-- About This Item (Highlights Box) -->
           <div style="background:#f8fafc;border-radius:10px;padding:14px 16px;margin-top:16px;border:1px solid #e2e8f0;">
             <h3 style="margin:0 0 8px 0;font-size:16px;color:#0f172a;">About This Item (मुख्य विशेषताएं)</h3>
             <ul style="margin:0;padding-left:20px;font-size:14.5px;color:#334155;">
@@ -273,7 +313,6 @@ STRICT INSTRUCTIONS:
 
       {NATIVE_BANNER_HTML}
 
-      <!-- Extra 3D Product Showcase Image -->
       <div style="margin:24px 0;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#f8fafc;text-align:center;">
         <img src="{extra_3d_img_url}" alt="3D Product View - {data.get('product_short_name', 'Product')}" style="width:100%;max-height:440px;object-fit:cover;display:block;" />
         <div style="padding:10px;font-size:12.5px;color:#475569;background:#f1f5f9;">
@@ -281,14 +320,12 @@ STRICT INSTRUCTIONS:
         </div>
       </div>
 
-      <!-- 1500-2000 Words Human-Written Detailed Product Review -->
       <div style="font-size:16px;color:#1e293b;line-height:1.8;">
         {data['article_sections_html']}
       </div>
 
       {MID_BANNER_468X60}
 
-      <!-- Bottom Direct Buy Now CTA Box -->
       <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:20px;text-align:center;margin:26px 0;">
         <h3 style="margin:0 0 8px 0;color:#92400e;font-size:19px;">Ready to Grab This Offer Before Price Increases?</h3>
         <p style="margin:0 0 14px 0;font-size:14.5px;color:#78350f;">
@@ -299,7 +336,6 @@ STRICT INSTRUCTIONS:
         </a>
       </div>
 
-      <!-- Interactive FAQ Section (+ Click to Expand) -->
       <div style="margin:28px 0;">
         <h2 style="font-size:21px;color:#0f172a;margin-bottom:14px;border-bottom:2px solid #e2e8f0;padding-bottom:8px;">
           Frequently Asked Questions (अक्सर पूछे जाने वाले सवाल)
@@ -307,7 +343,6 @@ STRICT INSTRUCTIONS:
         {faq_items_html}
       </div>
 
-      <!-- Single Clean More Deals Smartlink Box -->
       <div style="background:#f8fafc;border:1px dashed #94a3b8;padding:14px;border-radius:8px;text-align:center;margin:20px 0;">
         <span style="font-size:14px;color:#334155;display:block;margin-bottom:8px;">Looking for more live lightning deals & hidden price drops?</span>
         <a href="{SMART_LINK}" target="_blank" rel="nofollow sponsored noopener" style="background:#2563eb;color:#ffffff;padding:10px 22px;text-decoration:none;border-radius:6px;font-weight:600;display:inline-block;font-size:14px;">
@@ -317,7 +352,6 @@ STRICT INSTRUCTIONS:
 
       {BOTTOM_BANNER_300X250}
 
-      <!-- Affiliate & Price Disclaimer -->
       <div style="font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:12px;margin-top:20px;">
         <strong>Disclaimer:</strong> Product prices, discount percentages, and stock availability on e-commerce platforms change frequently without prior notice. Some links on our Telegram channel may be affiliate links, through which we may earn a small commission at zero extra cost to you.
       </div>
@@ -417,3 +451,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+  
