@@ -1,0 +1,41 @@
+name: Auto SEO Blog & Pinterest Publisher
+
+on:
+  schedule:
+    # 6:10 AM IST = 00:40 UTC
+    - cron: '40 0 * * *'
+    # 1:10 PM IST = 07:40 UTC
+    - cron: '40 7 * * *'
+    # 6:10 PM IST = 12:40 UTC
+    - cron: '40 12 * * *'
+  workflow_dispatch:
+
+jobs:
+  publish-deal:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Blog Auto Publisher
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          CHANNEL_USERNAME: publiclinkmk
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          IMGBB_API_KEY: ${{ secrets.IMGBB_API_KEY }}
+          SENDER_GMAIL: manishkraja865@gmail.com
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          BLOGGER_SECRET_EMAIL: ${{ secrets.BLOGGER_SECRET_EMAIL }}
+          SMART_LINK: ${{ secrets.SMART_LINK }}
+          PINTEREST_URL: ${{ secrets.PINTEREST_URL }}
+        run: python blog_bot.py
