@@ -29,8 +29,9 @@ SENDER_GMAIL = "manishkraja865@gmail.com"
 GMAIL_APP_PASSWORD = os.environ["GMAIL_APP_PASSWORD"].strip().replace(" ", "")
 BLOGGER_SECRET_EMAIL = os.environ["BLOGGER_SECRET_EMAIL"].strip()
 
-BLOG_URL = "https://" + "mkofficiallinks.blogspot.com"
-SMART_LINK = "https://" + "asiafilm.org/4/43349fd1330704e95bcc1d9cc955d248"
+PROTO = "https:" + "//"
+BLOG_URL = PROTO + "mkofficiallinks.blogspot.com"
+SMART_LINK = PROTO + "asiafilm.org/4/43349fd1330704e95bcc1d9cc955d248"
 
 # --- Adsterra Ad Units ---
 TOP_BANNER_728X90 = """
@@ -97,11 +98,8 @@ def create_clean_product_card_image(img_bytes, discount_text="89% OFF"):
     canvas = Image.new("RGB", (w, h), (255, 255, 255))
     draw = ImageDraw.Draw(canvas)
 
-    # Top red alert header like clean deal card
     draw.rectangle([0, 0, w, 92], fill=(185, 28, 28))
-    # Outer warm border
     draw.rounded_rectangle([24, 114, w - 24, h - 110], radius=24, outline=(234, 179, 8), width=5)
-    # Green discount pill
     draw.rounded_rectangle([320, 145, 680, 210], radius=30, fill=(22, 163, 74))
 
     try:
@@ -119,7 +117,6 @@ def create_clean_product_card_image(img_bytes, discount_text="89% OFF"):
     y = 240 + (660 - base.height) // 2
     canvas.paste(base, (x, y))
 
-    # Bottom dark footer bar
     draw.rectangle([0, h - 92, w, h], fill=(15, 23, 42))
     draw.text((250, h - 62), "TAP TO CHECK FULL OFFER DETAILS", fill=(255, 255, 255), font=f_bot)
 
@@ -130,7 +127,7 @@ def create_clean_product_card_image(img_bytes, discount_text="89% OFF"):
 
 
 def upload_to_imgbb(image_io):
-    imgbb_endpoint = "https://" + "api.imgbb.com/1/upload"
+    imgbb_endpoint = PROTO + "api.imgbb.com/1/upload"
     resp = requests.post(
         imgbb_endpoint,
         data={"key": IMGBB_API_KEY},
@@ -178,7 +175,7 @@ def extract_json_safely(raw_text):
 def ask_ai_with_fallback(prompt, expect_json=True):
     errors = []
     if PRIMARY_AI_KEY:
-        base_url = "https://" + "generativelanguage.googleapis.com/v1beta/models/"
+        base_url = PROTO + "[generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)"
         for g_model in ["gemini-3.5-flash-lite", "gemini-2.5-flash"]:
             try:
                 print(f"Primary AI ({g_model}) se request bhej rahe hain...")
@@ -201,7 +198,7 @@ def ask_ai_with_fallback(prompt, expect_json=True):
         raise RuntimeError(f"Primary fail aur BACKUP_AI_KEY missing: {' | '.join(errors)}")
 
     clean_key = "sk-" + BACKUP_AI_KEY[3:] if BACKUP_AI_KEY.lower().startswith("sk-") else BACKUP_AI_KEY
-    or_url = "https://" + "openrouter.ai/api/v1/chat/completions"
+    or_url = PROTO + "openrouter.ai/api/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {clean_key}",
         "Content-Type": "application/json",
@@ -234,10 +231,11 @@ def ask_ai_with_fallback(prompt, expect_json=True):
             return extract_json_safely(raw) if expect_json else raw
         except Exception as e:
             errors.append(f"{model_name} err: {e}")
-raise RuntimeError("Sabhi AI models fail hue -> " + " | ".join(errors))
+
+    raise RuntimeError("Sabhi AI models fail hue -> " + " | ".join(errors))
 def generate_content(deal_text, direct_tg_post_url, main_img_url, discount_pct):
     meta_prompt = f"""
-Analyze this Telegram product deal and extract structured details. Return ONLY valid JSON with these 7 keys (no raw newlines inside strings):
+Analyze this Telegram product deal and extract structured details. Return ONLY valid JSON with these 8 keys (no raw newlines inside strings):
 - "is_single_specific_product": true ONLY if this is a specific physical product (like glasses, watch, earbuds, shoes, shirt, mixer, trimmer, bag, mobile accessory), OR false if it is just a generic storewide sale banner ("Myntra Loot", "Amazon Sale", "Flat 90% off on Store", coupon code, or non-product post)
 - "blog_title": Natural, specific product title (50-68 chars, naming the actual product and deal, e.g., "Lenskart Blu Anti-Glare Computer Glasses at 89% Off Review")
 - "product_short_name": Exact 3-5 word English name of the physical product (e.g., "transparent frame anti glare glasses")
@@ -255,15 +253,14 @@ DEAL TEXT:
     if not data.get("is_single_specific_product", True):
         raise ValueError("Generic store/logo banner skipped (not a single specific product).")
 
-    img_base = "https://" + "image.pollinations.ai/prompt/"
+    img_base = PROTO + "image.pollinations.ai/prompt/"
     q1 = urllib.parse.quote(f"{data.get('visual_prompt_1', data.get('product_short_name', 'modern product'))}, realistic photography, natural lighting, high detail")
     q2 = urllib.parse.quote(f"{data.get('visual_prompt_2', data.get('product_short_name', 'modern product'))}, macro product detail photography, clean studio lighting")
     mid_img_1 = img_base + q1 + "?width=860&height=520&nologo=true&seed=101"
     mid_img_2 = img_base + q2 + "?width=860&height=520&nologo=true&seed=202"
 
-    # Har post ko alag editorial style dene ke liye random theme accent & structure angle
     themes = [
-        {"accent": "#16a34a", "bg_soft": "#f0fdf4", "angle": "Practical Daily-Use & Eye/Comfort Review"},
+        {"accent": "#16a34a", "bg_soft": "#f0fdf4", "angle": "Practical Daily-Use & Comfort Review"},
         {"accent": "#2563eb", "bg_soft": "#eff6ff", "angle": "Smart Buyer's Value-for-Money Breakdown"},
         {"accent": "#0d9488", "bg_soft": "#f0fdfa", "angle": "Hands-On Quality & Durability Deep-Dive"},
         {"accent": "#d97706", "bg_soft": "#fffbeb", "angle": "Honest Price-Drop Reality Check"}
@@ -343,7 +340,6 @@ STRICT RULES:
     full_html = f"""
     <article style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;max-width:760px;margin:0 auto;padding:2px;">
 
-      <!-- Sabse Pehle Clean Main Product Photo -->
       <figure style="margin:0 0 18px 0;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;background:#ffffff;box-shadow:0 4px 12px rgba(15,23,42,0.05);">
         <div style="text-align:center;background:#ffffff;">
           <img src="{main_img_url}" alt="{data['blog_title']}" style="width:100%;max-height:520px;object-fit:contain;display:block;margin:0 auto;" />
@@ -376,7 +372,6 @@ STRICT RULES:
 
       {MID_BANNER_468X60}
 
-      <!-- Neeche Chhota, Clean 'Buy More' Button -->
       <div style="background:{bg_soft};border:1px solid #cbd5e1;border-radius:12px;padding:18px 16px;text-align:center;margin:24px 0;">
         <p style="margin:0 0 12px 0;font-size:14.5px;color:#334155;font-weight:600;">
           Want to check current stock, sizes, or grab more similar deals?
@@ -469,7 +464,7 @@ async def main():
     published_done = False
     for best_discount, best_msg in candidates:
         try:
-            direct_post_link = "https://" + f"t.me/{CHANNEL_USERNAME}/{best_msg.id}"
+            direct_post_link = PROTO + f"t.me/{CHANNEL_USERNAME}/{best_msg.id}"
             photo_bytes = await best_msg.download_media(bytes)
 
             clean_img_io = create_clean_product_card_image(photo_bytes, f"{best_discount}% OFF")
