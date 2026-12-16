@@ -1,8 +1,10 @@
 import os
 import re
+import glob
 import json
 import asyncio
 import requests
+from datetime import datetime, timezone, timedelta
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont
 from telethon import TelegramClient
@@ -137,7 +139,7 @@ def upload_to_imgbb(image_io):
 
 def get_already_posted_ids():
     try:
-        r = requests.get(f"{BLOG_URL}/feeds/posts/default?max-results=25", timeout=15)
+        r = requests.get(f"{BLOG_URL}/feeds/posts/default?max-results=30", timeout=15)
         return set(re.findall(r"t\.me/publiclinkmk/(\d+)", r.text))
     except Exception:
         return set()
@@ -166,8 +168,8 @@ def call_ai_provider(api_key, prompt):
             "Authorization": f"Bearer {clean_key}",
             "Content-Type": "application/json"
         }
-        # Groq ke liye pehle llama-3.1-8b-instant try karega, fail hone par mixtral
-        for model_name in ["llama-3.1-8b-instant", "mixtral-8x7b-32768"]:
+        last_groq_err = ""
+        for model_name in ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]:
             payload = {
                 "model": model_name,
                 "messages": [{"role": "user", "content": prompt}],
@@ -176,10 +178,10 @@ def call_ai_provider(api_key, prompt):
             resp = requests.post(url, headers=headers, json=payload, timeout=45)
             if resp.ok:
                 return json.loads(resp.json()["choices"][0]["message"]["content"])
-        raise RuntimeError(f"Groq HTTP {resp.status_code}: {resp.text[:250]}")
+            last_groq_err = f"Groq ({model_name}) HTTP {resp.status_code}: {resp.text[:250]}"
+        raise RuntimeError(last_groq_err)
 
     elif api_key.startswith("AQ."):
-        # Google Cloud Vertex AI Express endpoint
         url = f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key={api_key}"
         payload = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -282,10 +284,38 @@ def publish_to_blogger(title, html_body):
         server.sendmail(SENDER_GMAIL, BLOGGER_SECRET_EMAIL, msg.as_string())
 
 
+async def cleanup_old_trash(client, days=30):
+    """30 din se purane Telegram Saved Messages ('Blog Post' alerts) aur temporary kachra files ko delete karta hai"""
+    cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
+    deleted_msgs = 0
+
+    try:
+        async for msg in client.iter_messages("me", limit=150):
+            if msg.date and msg.date < cutoff_date:
+                if msg.text and "Blog Post" in msg.text:
+                    await msg.delete()
+                    deleted_msgs += 1
+        if deleted_msgs > 0:
+            print(f"Auto-Cleanup: 30 din se purane {deleted_msgs} Saved Messages alerts delete kar diye gaye.")
+    except Exception as e:
+        print(f"Auto-Cleanup warning: {e}")
+
+    # Local temporary images/cache files saaf karein
+    for ext in ("*.jpg", "*.jpeg", "*.png", "*.tmp"):
+        for f in glob.glob(ext):
+            try:
+                os.remove(f)
+            except Exception:
+                pass
+
+
 async def main():
     posted_ids = get_already_posted_ids()
     client = TelegramClient(StringSession(SESSION_STR), API_ID, API_HASH)
     await client.start()
+
+    # Har run par 30 din se purana kachra auto-delete karein
+    await cleanup_old_trash(client, days=30)
 
     best_msg = None
     best_discount = 0
