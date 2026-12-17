@@ -2,6 +2,7 @@ import os
 import re
 import glob
 import json
+import time
 import random
 import urllib.parse
 import asyncio
@@ -30,8 +31,8 @@ GMAIL_APP_PASSWORD = os.environ["GMAIL_APP_PASSWORD"].strip().replace(" ", "")
 BLOGGER_SECRET_EMAIL = os.environ["BLOGGER_SECRET_EMAIL"].strip()
 
 PROTO = "https:" + "//"
-BLOG_URL = PROTO + "mkofficiallinks.blogspot.com"
-SMART_LINK = PROTO + "asiafilm.org/4/43349fd1330704e95bcc1d9cc955d248"
+BLOG_URL = PROTO + "mkofficiallinks." + "blogspot.com"
+SMART_LINK = PROTO + "asiafilm." + "org/4/43349fd1330704e95bcc1d9cc955d248"
 
 # --- Adsterra Ad Units ---
 TOP_BANNER_728X90 = """
@@ -127,7 +128,7 @@ def create_clean_product_card_image(img_bytes, discount_text="89% OFF"):
 
 
 def upload_to_imgbb(image_io):
-    imgbb_endpoint = PROTO + "api.imgbb.com/1/upload"
+    imgbb_endpoint = PROTO + "api.imgbb." + "com/1/upload"
     resp = requests.post(
         imgbb_endpoint,
         data={"key": IMGBB_API_KEY},
@@ -175,30 +176,36 @@ def extract_json_safely(raw_text):
 def ask_ai_with_fallback(prompt, expect_json=True):
     errors = []
     if PRIMARY_AI_KEY:
-        base_url = PROTO + "generativelanguage.googleapis.com/v1beta/models/"
-        for g_model in ["gemini-3.5-flash-lite", "gemini-2.5-flash"]:
-            try:
-                print(f"Primary AI ({g_model}) se request bhej rahe hain...")
-                url = base_url + f"{g_model}:generateContent?key=" + PRIMARY_AI_KEY
-                gen_cfg = {"maxOutputTokens": 8192, "temperature": 0.75}
-                if expect_json:
-                    gen_cfg["responseMimeType"] = "application/json"
-                payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
-                resp = requests.post(url, json=payload, timeout=90)
-                if resp.ok:
-                    raw = resp.json().get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text")
-                    if raw and isinstance(raw, str):
-                        return extract_json_safely(raw) if expect_json else raw
-                errors.append(f"{g_model} HTTP {resp.status_code}")
-            except Exception as e:
-                errors.append(f"{g_model}: {e}")
+        base_url = PROTO + "generativelanguage." + "[googleapis.com/v1beta/models/](https://googleapis.com/v1beta/models/)"
+        for g_model in ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.0-flash"]:
+            for attempt in range(2):
+                try:
+                    print(f"Primary AI ({g_model}) try {attempt+1}...")
+                    url = base_url + f"{g_model}:generateContent?key=" + PRIMARY_AI_KEY
+                    gen_cfg = {"maxOutputTokens": 8192, "temperature": 0.75}
+                    if expect_json:
+                        gen_cfg["responseMimeType"] = "application/json"
+                    payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
+                    resp = requests.post(url, json=payload, timeout=90)
+                    if resp.ok:
+                        raw = resp.json().get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text")
+                        if raw and isinstance(raw, str):
+                            return extract_json_safely(raw) if expect_json else raw
+                    errors.append(f"{g_model} HTTP {resp.status_code}")
+                    if resp.status_code in (429, 503):
+                        time.sleep(8)
+                        continue
+                    break
+                except Exception as e:
+                    errors.append(f"{g_model}: {e}")
+                    break
 
     print(f"Primary AI busy/fail ({' | '.join(errors)}). Backup AI (OpenRouter) par switch kar rahe hain...")
     if not BACKUP_AI_KEY:
         raise RuntimeError(f"Primary fail aur BACKUP_AI_KEY missing: {' | '.join(errors)}")
 
     clean_key = "sk-" + BACKUP_AI_KEY[3:] if BACKUP_AI_KEY.lower().startswith("sk-") else BACKUP_AI_KEY
-    or_url = PROTO + "openrouter.ai/api/v1/chat/completions"
+    or_url = PROTO + "openrouter." + "ai/api/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {clean_key}",
         "Content-Type": "application/json",
@@ -206,9 +213,9 @@ def ask_ai_with_fallback(prompt, expect_json=True):
         "X-Title": "MK Official Deals"
     }
     or_models = [
-        "google/gemma-3-27b-it:free",
-        "meta-llama/llama-3.3-70b-instruct:free",
-        "mistralai/mistral-small-3.1-24b-instruct:free"
+        "openrouter/free",
+        "qwen/qwen3-coder:free",
+        "deepseek/deepseek-r1-0528:free"
     ]
     for model_name in or_models:
         try:
@@ -253,7 +260,7 @@ DEAL TEXT:
     if not data.get("is_single_specific_product", True):
         raise ValueError("Generic store/logo banner skipped (not a single specific product).")
 
-    img_base = PROTO + "image.pollinations.ai/prompt/"
+    img_base = PROTO + "image.pollinations." + "ai/prompt/"
     q1 = urllib.parse.quote(f"{data.get('visual_prompt_1', data.get('product_short_name', 'modern product'))}, realistic photography, natural lighting, high detail")
     q2 = urllib.parse.quote(f"{data.get('visual_prompt_2', data.get('product_short_name', 'modern product'))}, macro product detail photography, clean studio lighting")
     mid_img_1 = img_base + q1 + "?width=860&height=520&nologo=true&seed=101"
