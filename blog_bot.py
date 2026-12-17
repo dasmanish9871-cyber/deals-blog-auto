@@ -490,8 +490,25 @@ async def main():
             direct_post_link = PROTO + f"t.me/{CHANNEL_USERNAME}/{best_msg.id}"
             photo_bytes = await best_msg.download_media(bytes)
 
-            clean_img_io = create_clean_product_card_image(photo_bytes, f"{best_discount}% OFF")
-            final_img_url = upload_to_imgbb(clean_img_io)
+                        # Check: kya photo sirf plain logo banner hai (zyada white pixels)?
+            im_check = Image.open(BytesIO(photo_bytes)).convert("RGB").resize((120, 120))
+            px = list(im_check.getdata())
+            white_ratio = sum(1 for r, g, b in px if r > 235 and g > 235 and b > 235) / len(px)
+
+            if white_ratio > 0.72:
+                print(f"Post {best_msg.id}: Plain logo/white banner mila ({white_ratio:.0%}), AI product photo use kar rahe hain...")
+                prod_hint = re.sub(r"[^a-zA-Z0-9\s]", " ", best_msg.text.splitlines()[0])[:60]
+                ai_main_q = urllib.parse.quote(f"{prod_hint}, realistic commercial product photography, clean studio lighting, no text, no logo")
+                ai_main_url = PROTO + "image.pollinations." + f"ai/prompt/{ai_main_q}?width=1000&height=1000&nologo=true&seed={random.randint(1000,999999)}"
+                try:
+                    ai_bytes = requests.get(ai_main_url, timeout=45).content
+                    clean_img_io = create_clean_product_card_image(ai_bytes, f"{best_discount}% OFF")
+                    final_img_url = upload_to_imgbb(clean_img_io)
+                except Exception:
+                    final_img_url = ai_main_url
+            else:
+                clean_img_io = create_clean_product_card_image(photo_bytes, f"{best_discount}% OFF")
+                final_img_url = upload_to_imgbb(clean_img_io)
 
             content = generate_content(best_msg.text, direct_post_link, final_img_url, best_discount)
 
