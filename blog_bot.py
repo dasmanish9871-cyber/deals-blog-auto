@@ -452,9 +452,11 @@ async def cleanup_old_trash(client, days=30):
 
 
 async def main():
-    posted_ids = get_already_posted_ids()
     client = TelegramClient(StringSession(SESSION_STR), API_ID, API_HASH)
     await client.start()
+
+    posted_ids = await get_already_posted_ids(client)
+    print(f"Already posted IDs mile: {len(posted_ids)}")
 
     await cleanup_old_trash(client, days=30)
 
@@ -497,11 +499,21 @@ async def main():
             await asyncio.sleep(6)
             published_blog_link = get_latest_published_post_url()
 
+            ist_tz = timezone(timedelta(hours=5, minutes=30))
+            now_ist = datetime.now(ist_tz)
+            days_hi = {
+                "Monday": "सोमवार", "Tuesday": "मंगलवार", "Wednesday": "बुधवार",
+                "Thursday": "गुरुवार", "Friday": "शुक्रवार", "Saturday": "शनिवार", "Sunday": "रविवार"
+            }
+            day_name_hi = days_hi.get(now_ist.strftime("%A"), now_ist.strftime("%A"))
+            publish_time_str = now_ist.strftime(f"%d/%m/%Y ({day_name_hi}) - %I:%M %p IST")
+
             hindi_notification = (
                 f"📝 **Blog Post**\n\n"
                 f"✅ आपकी वेबसाइट पर एक नई प्रोडक्ट डील पब्लिश हो गई है!\n\n"
                 f"📌 **पोस्ट का शीर्षक:** {content['blog_title']}\n"
-                f"🔥 **डिस्काउंट:** {best_discount}% तक की छूट\n\n"
+                f"🔥 **डिस्काउंट:** {best_discount}% तक की छूट\n"
+                f"📅 **पब्लिश समय:** {publish_time_str}\n\n"
                 f"🌐 **ब्लॉग पोस्ट का लिंक:**\n{published_blog_link}\n\n"
                 f"🛒 **प्रोडक्ट लिंक (Telegram पोस्ट):**\n{direct_post_link}"
             )
