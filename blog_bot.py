@@ -128,15 +128,19 @@ def create_clean_product_card_image(img_bytes, discount_text="89% OFF"):
 
 
 def upload_to_imgbb(image_io):
-    # 1. Primary: ImgBB
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    }
+
+    # 1. ImgBB
     if IMGBB_API_KEY:
         try:
             image_io.seek(0)
-            imgbb_endpoint = PROTO + "api.imgbb." + "com/1/upload"
             resp = requests.post(
-                imgbb_endpoint,
+                PROTO + "api.imgbb." + "com/1/upload",
                 data={"key": IMGBB_API_KEY},
                 files={"image": ("product_showcase.jpg", image_io, "image/jpeg")},
+                headers=headers,
                 timeout=30
             )
             if resp.ok:
@@ -145,14 +149,14 @@ def upload_to_imgbb(image_io):
         except Exception as e:
             print("ImgBB exception:", e)
 
-    # 2. Backup: Catbox.moe (no API key needed)
+    # 2. Catbox.moe
     try:
-        print("Backup image host (Catbox) par switch kar rahe hain...")
         image_io.seek(0)
         cb_resp = requests.post(
             "https://catbox.moe/user/api.php",
             data={"reqtype": "fileupload"},
             files={"fileToUpload": ("product_showcase.jpg", image_io, "image/jpeg")},
+            headers=headers,
             timeout=30
         )
         if cb_resp.ok and cb_resp.text.strip().startswith("http"):
@@ -161,8 +165,24 @@ def upload_to_imgbb(image_io):
     except Exception as e:
         print("Catbox error:", e)
 
-    raise RuntimeError("ImgBB aur Catbox dono upload fail hue!")
+    # 3. Litterbox (72h emergency backup)
+    try:
+        image_io.seek(0)
+        lb_resp = requests.post(
+            "https://litterbox.catbox.moe/resources/internals/api.php",
+            data={"reqtype": "fileupload", "time": "72h"},
+            files={"fileToUpload": ("product_showcase.jpg", image_io, "image/jpeg")},
+            headers=headers,
+            timeout=30
+        )
+        if lb_resp.ok and lb_resp.text.strip().startswith("http"):
+            return lb_resp.text.strip()
+        print("Litterbox fail:", lb_resp.status_code, lb_resp.text[:100])
+    except Exception as e:
+        print("Litterbox error:", e)
 
+    raise RuntimeError("Sabhi image hosts upload fail hue!")
+  
 async def get_already_posted_ids(client):
     posted = set()
     # 1. Blogger feed se check karein (max-results 150)
