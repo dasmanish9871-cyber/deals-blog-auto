@@ -340,7 +340,7 @@ STRICT RULES:
     article_html = re.sub(r"^```(?:html)?\s*", "", article_html)
     article_html = re.sub(r"\s*```$", "", article_html)
 
-        img_block_1 = ""
+    img_block_1 = ""
     if mid_img_1:
         img_block_1 = f"""
     <figure style="margin:22px 0;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#f8fafc;text-align:center;">
