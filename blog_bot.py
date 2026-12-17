@@ -139,12 +139,24 @@ def upload_to_imgbb(image_io):
     return resp.json()["data"]["url"]
 
 
-def get_already_posted_ids():
+async def get_already_posted_ids(client):
+    posted = set()
+    # 1. Blogger feed se check karein (max-results 150)
     try:
-        r = requests.get(f"{BLOG_URL}/feeds/posts/default?max-results=40", timeout=15)
-        return set(re.findall(r"t\.me/publiclinkmk/(\d+)", r.text))
+        r = requests.get(f"{BLOG_URL}/feeds/posts/default?max-results=150", timeout=15)
+        posted.update(re.findall(r"t\.me/publiclinkmk/(\d+)", r.text))
     except Exception:
-        return set()
+        pass
+
+    # 2. Telegram Saved Messages ("me") se check karein (pakka record)
+    try:
+        async for msg in client.iter_messages("me", limit=200):
+            if msg.text and "t.me/publiclinkmk/" in msg.text:
+                posted.update(re.findall(r"t\.me/publiclinkmk/(\d+)", msg.text))
+    except Exception:
+        pass
+
+    return posted
 
 
 def get_latest_published_post_url():
