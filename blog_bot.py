@@ -128,6 +128,9 @@ def create_clean_product_card_image(img_bytes, discount_text="89% OFF"):
 
 
 def upload_to_imgbb(image_io):
+    if not IMGBB_API_KEY:
+        raise ValueError("IMGBB_API_KEY missing hai!")
+    image_io.seek(0)
     imgbb_endpoint = PROTO + "api.imgbb." + "com/1/upload"
     resp = requests.post(
         imgbb_endpoint,
@@ -135,9 +138,10 @@ def upload_to_imgbb(image_io):
         files={"image": ("product_showcase.jpg", image_io, "image/jpeg")},
         timeout=30
     )
+    if not resp.ok:
+        print("ImgBB Error Response:", resp.status_code, resp.text)
     resp.raise_for_status()
     return resp.json()["data"]["url"]
-
 
 async def get_already_posted_ids(client):
     posted = set()
