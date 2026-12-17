@@ -32,6 +32,7 @@ jobs:
           PRIMARY_AI_KEY: ${{ secrets.PRIMARY_AI_KEY }}
           BACKUP_AI_KEY: ${{ secrets.BACKUP_AI_KEY }}
           IMGBB_API_KEY: ${{ secrets.IMGBB_API_KEY }}
+          HF_API_KEY: ${{ secrets.HF_API_KEY }}
           BLOGGER_SECRET_EMAIL: ${{ secrets.BLOGGER_SECRET_EMAIL }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
         run: python blog_bot.py
