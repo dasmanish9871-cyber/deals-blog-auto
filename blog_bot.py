@@ -183,7 +183,36 @@ def extract_json_safely(raw_text):
     if start != -1 and end != -1:
         cleaned = cleaned[start:end + 1]
     return json.loads(cleaned, strict=False)
+  
+HF_API_KEY = os.environ.get("HF_API_KEY", "").strip()
 
+def generate_and_upload_image(prompt_text, width=860, height=520):
+    # 1. Primary: Pollinations.ai
+    try:
+        seed = random.randint(1000, 999999)
+        q = urllib.parse.quote(prompt_text)
+        p_url = PROTO + "image.pollinations." + f"ai/prompt/{q}?width={width}&height={height}&nologo=true&seed={seed}"
+        resp = requests.get(p_url, timeout=40)
+        if resp.ok and len(resp.content) > 15000:
+            return upload_to_imgbb(BytesIO(resp.content))
+    except Exception as e:
+        print(f"Pollinations fail: {e}")
+
+    # 2. Backup: Hugging Face (FLUX.1-schnell)
+    if HF_API_KEY:
+        try:
+            print("Backup Image AI (Hugging Face) par switch kar rahe hain...")
+            hf_url = PROTO + "router.huggingface." + "co/hf-inference/models/black-forest-labs/FLUX.1-schnell"
+            headers = {"Authorization": f"Bearer {HF_API_KEY}"}
+            r = requests.post(hf_url, headers=headers, json={"inputs": prompt_text}, timeout=60)
+            if r.ok and len(r.content) > 15000:
+                return upload_to_imgbb(BytesIO(r.content))
+            else:
+                print(f"HF fail HTTP {r.status_code}: {r.text[:100]}")
+        except Exception as e:
+            print(f"HF error: {e}")
+
+    return ""
 
 def ask_ai_with_fallback(prompt, expect_json=True):
     errors = []
