@@ -128,20 +128,40 @@ def create_clean_product_card_image(img_bytes, discount_text="89% OFF"):
 
 
 def upload_to_imgbb(image_io):
-    if not IMGBB_API_KEY:
-        raise ValueError("IMGBB_API_KEY missing hai!")
-    image_io.seek(0)
-    imgbb_endpoint = PROTO + "api.imgbb." + "com/1/upload"
-    resp = requests.post(
-        imgbb_endpoint,
-        data={"key": IMGBB_API_KEY},
-        files={"image": ("product_showcase.jpg", image_io, "image/jpeg")},
-        timeout=30
-    )
-    if not resp.ok:
-        print("ImgBB Error Response:", resp.status_code, resp.text)
-    resp.raise_for_status()
-    return resp.json()["data"]["url"]
+    # 1. Primary: ImgBB
+    if IMGBB_API_KEY:
+        try:
+            image_io.seek(0)
+            imgbb_endpoint = PROTO + "api.imgbb." + "com/1/upload"
+            resp = requests.post(
+                imgbb_endpoint,
+                data={"key": IMGBB_API_KEY},
+                files={"image": ("product_showcase.jpg", image_io, "image/jpeg")},
+                timeout=30
+            )
+            if resp.ok:
+                return resp.json()["data"]["url"]
+            print("ImgBB Error Response:", resp.status_code, resp.text)
+        except Exception as e:
+            print("ImgBB exception:", e)
+
+    # 2. Backup: Catbox.moe (no API key needed)
+    try:
+        print("Backup image host (Catbox) par switch kar rahe hain...")
+        image_io.seek(0)
+        cb_resp = requests.post(
+            "https://catbox.moe/user/api.php",
+            data={"reqtype": "fileupload"},
+            files={"fileToUpload": ("product_showcase.jpg", image_io, "image/jpeg")},
+            timeout=30
+        )
+        if cb_resp.ok and cb_resp.text.strip().startswith("http"):
+            return cb_resp.text.strip()
+        print("Catbox fail:", cb_resp.status_code, cb_resp.text[:100])
+    except Exception as e:
+        print("Catbox error:", e)
+
+    raise RuntimeError("ImgBB aur Catbox dono upload fail hue!")
 
 async def get_already_posted_ids(client):
     posted = set()
