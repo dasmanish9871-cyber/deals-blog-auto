@@ -275,8 +275,10 @@ DEAL TEXT:
     img_base = PROTO + "image.pollinations." + "ai/prompt/"
     q1 = urllib.parse.quote(f"{data.get('visual_prompt_1', data.get('product_short_name', 'modern product'))}, realistic photography, natural lighting, high detail")
     q2 = urllib.parse.quote(f"{data.get('visual_prompt_2', data.get('product_short_name', 'modern product'))}, macro product detail photography, clean studio lighting")
-    mid_img_1 = img_base + q1 + "?width=860&height=520&nologo=true&seed=101"
-    mid_img_2 = img_base + q2 + "?width=860&height=520&nologo=true&seed=202"
+    seed1 = random.randint(1000, 999999)
+    seed2 = random.randint(1000, 999999)
+    mid_img_1 = img_base + q1 + f"?width=860&height=520&nologo=true&seed={seed1}"
+    mid_img_2 = img_base + q2 + f"?width=860&height=520&nologo=true&seed={seed2}"
 
     themes = [
         {"accent": "#16a34a", "bg_soft": "#f0fdf4", "angle": "Practical Daily-Use & Comfort Review"},
