@@ -301,13 +301,10 @@ DEAL TEXT:
     if not data.get("is_single_specific_product", True):
         raise ValueError("Generic store/logo banner skipped (not a single specific product).")
 
-    img_base = PROTO + "image.pollinations." + "ai/prompt/"
-    q1 = urllib.parse.quote(f"{data.get('visual_prompt_1', data.get('product_short_name', 'modern product'))}, realistic photography, natural lighting, high detail")
-    q2 = urllib.parse.quote(f"{data.get('visual_prompt_2', data.get('product_short_name', 'modern product'))}, macro product detail photography, clean studio lighting")
-    seed1 = random.randint(1000, 999999)
-    seed2 = random.randint(1000, 999999)
-    mid_img_1 = img_base + q1 + f"?width=860&height=520&nologo=true&seed={seed1}"
-    mid_img_2 = img_base + q2 + f"?width=860&height=520&nologo=true&seed={seed2}"
+    p1 = f"{data.get('visual_prompt_1', data.get('product_short_name', 'modern product'))}, realistic photography, natural lighting"
+    p2 = f"{data.get('visual_prompt_2', data.get('product_short_name', 'modern product'))}, macro studio detail shot"
+    mid_img_1 = generate_and_upload_image(p1, 860, 520)
+    mid_img_2 = generate_and_upload_image(p2, 860, 520)
 
     themes = [
         {"accent": "#16a34a", "bg_soft": "#f0fdf4", "angle": "Practical Daily-Use & Comfort Review"},
@@ -343,7 +340,9 @@ STRICT RULES:
     article_html = re.sub(r"^```(?:html)?\s*", "", article_html)
     article_html = re.sub(r"\s*```$", "", article_html)
 
-    img_block_1 = f"""
+        img_block_1 = ""
+    if mid_img_1:
+        img_block_1 = f"""
     <figure style="margin:22px 0;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#f8fafc;text-align:center;">
       <img src="{mid_img_1}" alt="{data.get('product_short_name', 'Product')} in daily use" style="width:100%;max-height:400px;object-fit:cover;display:block;" />
       <figcaption style="padding:8px 12px;font-size:12.5px;color:#475569;background:#f1f5f9;">
@@ -352,7 +351,9 @@ STRICT RULES:
     </figure>
     """
 
-    img_block_2 = f"""
+    img_block_2 = ""
+    if mid_img_2:
+        img_block_2 = f"""
     <figure style="margin:22px 0;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#f8fafc;text-align:center;">
       <img src="{mid_img_2}" alt="{data.get('product_short_name', 'Product')} close-up details" style="width:100%;max-height:400px;object-fit:cover;display:block;" />
       <figcaption style="padding:8px 12px;font-size:12.5px;color:#475569;background:#f1f5f9;">
